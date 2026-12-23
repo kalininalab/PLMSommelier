@@ -908,6 +908,22 @@ def _model_card(
         else ""
     )
 
+    provenance = (
+        f"""| | |
+|---|---|
+| dataset | `{result.dataset}` |
+| task | {result.task} |
+| score at layer {layer} | **{result.best_score:.4f}** |
+| score at layer {plm.n_layers} (the usual choice) | {result.last_layer_score:.4f} |
+| gain over the last layer | **{gain_txt}** |
+| seed agreement | {seed_agreement_txt} |
+| confidence | {result.confidence} |"""
+        if result.curve
+        else f"**Layer {layer} was chosen by hand, not by probing** -- this model carries no "
+        "evidence that it is the best layer for any dataset. Run `plmsommelier suggest` to "
+        "measure it."
+    )
+
     return f"""---
 library_name: transformers
 tags: [protein-language-model, plmsommelier, truncated]
@@ -926,15 +942,7 @@ model = {model_cls}.from_pretrained("{out}"{load_kwargs})
 tok = AutoTokenizer.from_pretrained("{out}"{load_kwargs})
 ```
 {preprocessing_note}
-| | |
-|---|---|
-| dataset | `{result.dataset}` |
-| task | {result.task} |
-| score at layer {layer} | **{result.best_score:.4f}** |
-| score at layer {plm.n_layers} (the usual choice) | {result.last_layer_score:.4f} |
-| gain over the last layer | **{gain_txt}** |
-| seed agreement | {seed_agreement_txt} |
-| confidence | {result.confidence} |
+{provenance}
 
 Layer choice is dataset-specific -- re-run `plmsommelier` for a new dataset.
 """

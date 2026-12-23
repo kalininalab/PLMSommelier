@@ -109,6 +109,12 @@ class TestGainReporting:
         assert "gain_over_last" in d and "curve" in d
         json.loads(json.dumps(d, default=str))
 
+    def test_nonfinite_scores_serialise_as_null(self):
+        d = self._result(curve={1: float("nan"), 2: 0.5}, last_layer_score=0.0).to_dict()
+        assert d["curve"]["1"] is None
+        assert d["gain_over_last"] is None
+        json.dumps(d, allow_nan=False, default=str)  # bare NaN would raise here
+
 
 def _build_result(**kw) -> Result:
     base = dict(

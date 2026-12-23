@@ -175,7 +175,7 @@ def truncate_model(
 
     result = Result(
         model=plm.model_id,
-        dataset="manual",
+        dataset="(not probed)",
         task="classification",
         probe="manual",
         best_layer=layer,
@@ -253,14 +253,14 @@ def launcher(
         caught and rendered as ``error: ...``.
     """
     try:
-        command, bound, _ = app.parse_args(tokens, print_error=False, help_on_error=True)
+        command, bound, _ = app.parse_args(tokens)
         out = bound.arguments.get("out")
         result = command(*bound.args, **bound.kwargs)
 
-        if result is None:
+        if result is None:  # no command given: cyclopts already printed the help
             return 0
 
-        if not quiet and command is not truncate_model:
+        if not quiet and result.curve:  # a manual truncation has no curve to report
             print(result.summary())
             print(result.curve_plot())
             _render_confidence_warning(result, quiet=quiet)
