@@ -16,25 +16,19 @@ from plmsommelier.data import Dataset, Task
 
 __all__ = ["Result", "select_layer", "fit_predict"]
 
-# Confidence-verdict thresholds. Heuristic, not calibrated probabilities --
-# see `Result.confidence`'s docstring for what each signal actually measures
-# and why these particular cutoffs.
+# Heuristic thresholds, not calibrated probabilities -- see `Result.confidence` for each signal.
 _HIGH_AGREEMENT = 0.8
 _MOD_AGREEMENT = 0.5
 _HIGH_MARGIN = 2.0
 _MOD_MARGIN = 1.0
 _HIGH_SPREAD = 0.05
 _MOD_SPREAD = 0.15
-# Agreement only means something when the plateau is a small target to hit;
-# past this fraction of the (finite) layers, landing "inside" it is close to
-# guaranteed and the signal abstains rather than voting "high".
+# Past this fraction of the layers, landing inside the plateau is near-guaranteed: abstain.
 _WIDE_PLATEAU_FRACTION = 0.5
 
 _VOTE_RANK = {"low": 0, "moderate": 1, "high": 2}
 
-# Result properties that are plain derived values -- Result.to_dict() copies
-# each of these in by name. Fields needing a transform (the int-keyed dicts)
-# stay written out explicitly in to_dict().
+# Derived properties to_dict() copies by name; int-keyed dicts need a transform and stay explicit.
 _DERIVED_FIELDS = (
     "metric",
     "gain_over_last",
@@ -117,12 +111,7 @@ def fit_predict(
     else:
         estimator = LogisticRegression(max_iter=1000, class_weight="balanced")
 
-    # Standardize per feature, fit on train only, so the cross-layer score
-    # comparison is fair: without this, a few high-variance ("rogue") feature
-    # dimensions in one layer's activations can dominate KNN's Euclidean
-    # distance regardless of how informative that layer actually is.
-    # StandardScaler maps a zero-variance (degenerate) feature to scale 1, so
-    # it never introduces a NaN/inf on its own.
+    # Fit per-feature scaling on train only: rogue high-variance dims would otherwise dominate KNN.
     model = make_pipeline(StandardScaler(), estimator)
     model.fit(train_x, train_y)
     return np.asarray(model.predict(val_x)).ravel()
@@ -193,10 +182,7 @@ def _paired_margin(seed_curves: list[dict[int, float]], plateau: list[int]) -> f
         return float("nan")
     mean_d = float(np.mean(diffs))
     std_d = float(np.std(diffs, ddof=1))
-    # Floating-point cancellation leaves a spurious ~1e-16 "variance" even
-    # when every seed's diff is bit-identical -- treat anything below this
-    # floor as exactly zero rather than reporting a fabricated ratio in the
-    # quadrillions.
+    # Cancellation leaves a spurious ~1e-16 "variance" when every diff is bit-identical; floor it.
     if std_d < 1e-9 * max(abs(mean_d), 1e-9):
         if mean_d == 0.0:
             return 0.0
@@ -239,13 +225,9 @@ class Result:
     notes: list[str] = field(default_factory=list)
 
     tolerance: float = 0.02
-    # one layer->score map per seed resample, in the same order as
-    # `seed_layers` was appended -- except a seed whose resampled curve was
-    # entirely NaN contributes a curve here but no pick to `seed_layers`, so
-    # `len(seed_curves) >= len(seed_layers)` always holds.
+    # One layer->score map per seed; an all-NaN seed adds a curve but no pick, hence >= seed_layers.
     seed_curves: list[dict[int, float]] = field(default_factory=list)
-    # rows available before `--sample` subsampling; None when unknown (every
-    # hand-built Result in the test suite leaves this unset).
+    # Rows available before `--sample`; None when unknown (hand-built Results leave it unset).
     n_train_available: int | None = None
     n_val_available: int | None = None
 
@@ -310,8 +292,7 @@ class Result:
         if len(self.plateau) <= 1:
             return True
         ordered = sorted(self.plateau)
-        # deliberately mismatched lengths (pairwise adjacency check) -- not a
-        # strict zip.
+        # Pairwise adjacency: the mismatched lengths are deliberate, not a strict zip.
         return all(b - a == 1 for a, b in zip(ordered, ordered[1:]))  # noqa: B905
 
     @property
@@ -589,9 +570,7 @@ def select_layer(
     curve = {layer: _score_layer(layer) for layer in candidates}
     best, plateau = _choose(curve, tolerance)
 
-    # Stability check: does the choice survive re-drawing the training
-    # subsample -- and, where there's enough of it, the validation subsample
-    # too, since a fixed val set hides a large share of the run's real noise.
+    # Does the choice survive re-drawing the subsamples? A fixed val set hides much of the noise.
     n_train = len(dataset.train_y)
     n_val = len(dataset.val_y)
     resample_val = n_val >= 40
