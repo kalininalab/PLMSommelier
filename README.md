@@ -84,8 +84,18 @@ layer performance (pearson, +/- 1 sd across 5 seeds):
     6 +0.2369 #######################------   +/-0.0710  (last)
 ```
 
+If you already know which layer you want, `truncate` skips embedding and probing
+and writes the truncated model straight out:
+
+```bash
+plmsommelier truncate facebook/esm2_t6_8M_UR50D 2 --out ./my-esm-truncated
+```
+
+Nothing is measured on that path, so the model card records the layer as
+hand-picked and reports no score.
+
 The run returns `./my-esm-truncated` - a normal HuggingFace model directory containing the truncated model. It loads anywhere the original did, runs faster, and
-scores at least as well on your task:
+scores at least as well on your task (if it has been truncated from probing):
 
 ```python
 from transformers import AutoModel, AutoTokenizer
@@ -124,6 +134,15 @@ save_truncated(plm, result, "./my-esm-truncated")
 (`result.curve`), the per-seed scores behind the stability check
 (`result.seed_curves`, `result.layer_sigma`), and the `confidence` verdict --
 see [Confidence and what to do about it](#confidence-and-what-to-do-about-it).
+
+To truncate an already-loaded model in memory, without saving it:
+
+```python
+from plmsommelier import load_model, truncate
+
+plm = load_model("facebook/esm2_t6_8M_UR50D")
+model = truncate(plm, 3)  # returns an nn.Module truncated to layer 3
+```
 
 ## Input format
 

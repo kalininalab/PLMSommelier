@@ -15,7 +15,14 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from plmsommelier.cli import _render_confidence_warning, app, launcher, main, suggest_layer
+from plmsommelier.cli import (
+    _render_confidence_warning,
+    app,
+    launcher,
+    main,
+    suggest_layer,
+    truncate_model,
+)
 from plmsommelier.select import Result
 
 FULL_ARGV = [
@@ -291,6 +298,45 @@ class TestJsonWriteErrorHandling:
         assert exc_info.value.code == 1
 
 
+class TestTruncateCommand:
+    """``truncate`` ships a model for a hand-picked layer: no dataset, no probe,
+    and therefore nothing to report about how good that layer is."""
+
+    def _patch(self, monkeypatch, saved):
+        import plmsommelier.cli as cli_mod
+
+        monkeypatch.setattr(
+            cli_mod, "load_model", lambda *a, **kw: SimpleNamespace(model_id="m", n_layers=6)
+        )
+        monkeypatch.setattr(
+            cli_mod, "save_truncated", lambda plm, result, out: saved.append((result, out))
+        )
+
+    def test_positional_args_resolve(self):
+        command, bound, ignored = app.parse_args(["truncate", "m", "2", "--out", "/tmp/o"])
+        assert command is truncate_model
+        assert not ignored
+        assert bound.arguments["model"] == "m"
+        assert bound.arguments["layer"] == 2
+        assert bound.arguments["out"].as_posix() == "/tmp/o"
+
+    def test_saves_the_requested_layer_and_prints_no_curve(self, monkeypatch, capsys, tmp_path):
+        saved = []
+        self._patch(monkeypatch, saved)
+        with pytest.raises(SystemExit) as exc_info:  # cyclopts sys.exit()s the return code
+            main(["truncate", "m", "2", "--out", str(tmp_path / "o")])
+        assert exc_info.value.code == 0
+        ((result, out),) = saved
+        assert result.best_layer == 2
+        assert result.last_layer == 6
+        assert not result.curve
+        assert result.confidence == "unmeasured"
+        stdout = capsys.readouterr().out
+        assert "layer performance" not in stdout
+        assert "truncated model written to" in stdout
+        assert out.name == "o"
+
+
 class TestInvalidLiteralChoices:
     @pytest.mark.parametrize("flag,bad_value", [("--task", "nonsense"), ("--probe", "xyz")])
     def test_invalid_choice_exits_nonzero(self, flag, bad_value):
@@ -370,3 +416,12 @@ def test_end_to_end_suggest_and_truncate(tmp_path):
 
     model = AutoModel.from_pretrained(out_dir, add_pooling_layer=False)
     assert model.config.num_hidden_layers == payload["best_layer"]
+
+    manual_dir = tmp_path / "manual"
+    with pytest.raises(SystemExit) as exc_info:
+        main(["truncate", "facebook/esm2_t6_8M_UR50D", "2", "--out", str(manual_dir)])
+    assert exc_info.value.code == 0
+    manual = AutoModel.from_pretrained(manual_dir, add_pooling_layer=False)
+    assert manual.config.num_hidden_layers == 2
+    assert "chosen by hand" in (manual_dir / "README.md").read_text()
+    assert json.loads((manual_dir / "plmsommelier.json").read_text())["layers_kept"] == 2

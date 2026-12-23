@@ -207,6 +207,17 @@ def _paired_margin(seed_curves: list[dict[int, float]], plateau: list[int]) -> f
     return mean_d / std_d
 
 
+def _json_safe(value):
+    """NaN/inf as null: `json.dumps` writes them bare, which strict parsers reject."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(v) for v in value]
+    return value
+
+
 @dataclass(slots=True)
 class Result:
     """What the tool concluded, and how much to trust it."""
@@ -333,6 +344,8 @@ class Result:
         enough that landing inside it is nearly guaranteed. If every signal
         abstains, that itself means nothing separates the candidates: "low".
         """
+        if not self.curve:  # a hand-picked layer: nothing was measured
+            return "unmeasured"
         if self._n_finite_layers <= 1:
             return "high"
         if not self.seed_layers:
@@ -513,7 +526,7 @@ class Result:
         d["layer_sigma"] = {str(k): v for k, v in self.layer_sigma.items()}
         for name in _DERIVED_FIELDS:
             d[name] = getattr(self, name)
-        return d
+        return _json_safe(d)
 
 
 def _argbest(curve: dict[int, float]) -> int:
