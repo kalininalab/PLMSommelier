@@ -83,7 +83,11 @@ single function:
    `_prepare_remote_code_for_save` resets it and points every entry at the
    files this save actually copies, as instance attributes on the model/config
    (`_auto_class`) -- never `register_for_auto_class`, which mutates the class
-   and leaks into every future save of that architecture in the process. A
+   and leaks into every future save of that architecture in the process.
+   Because transformers 5 gates its own model-side copy on the
+   `is_remote_code()` *classmethod*, which cannot see that instance attribute,
+   `save_truncated` calls `custom_object_save` itself; without it the saved
+   directory gets no modeling file and no model `auto_map` entry at all. A
    stale hub-prefixed entry left over from the base checkpoint makes reload
    import the same config class twice under two different dynamic-module
    paths, which `AutoModel.register` then rejects as inconsistent.

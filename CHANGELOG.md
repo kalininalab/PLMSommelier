@@ -7,12 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
+### Added
+
+- `plmsommelier truncate MODEL LAYER --out DIR` truncates and saves a model
+  directly when the layer is already known, skipping embedding and probing
+  altogether. Nothing is measured on that path, so the model card records the
+  layer as hand-picked and reports no score, and `confidence` is
+  `unmeasured`.
+
+### Fixed
+
+- `--trust-remote-code` truncations (ProGen2, and any other remote-code
+  checkpoint) could not be reloaded at all: transformers 5 gates its
+  model-side `custom_object_save` on the `is_remote_code()` *classmethod*,
+  which does not see the instance-level `_auto_class` this package sets, so
+  the saved directory got no modeling file and no model `auto_map` entry.
+  `save_truncated` now performs that copy itself.
+- ProtAlbert (and any ALBERT checkpoint) failed in `load_model` with "cannot
+  locate transformer blocks": ALBERT re-applies one shared layer group rather
+  than holding a block list. It now loads, embeds, and truncates by depth.
+- Running `plmsommelier` with no command printed the help, then crashed with
+  an `AttributeError` traceback. It now exits 0 after the help.
+- CUDA auto-detection treated `compute_X` (PTX) entries as same-major only, so
+  a newer GPU covered only by PTX fell back to CPU. PTX now counts for any
+  capability >= X.
+- An *inferred* multi-label task with a non-numeric label column died with
+  "could not convert string to float"; it now gets the same clear error as an
+  explicit `--task multi-label`.
+- `plmsommelier.json` and `--json` wrote bare `NaN` for an unscored layer,
+  which strict JSON parsers reject. Non-finite scores are now `null`.
+- Removed the "layer choice is unstable" note: it fired on exact seed
+  agreement and so contradicted the plateau-aware `confidence` verdict, which
+  already reports instability.
+
 ### Changed
 
-- Raised the declared minimum torch to `>=2.4` (from `>=2.0`). This corrects an
+- Raised the declared minimum torch to `>=2.6` (from `>=2.0`). This corrects an
   under-declared floor rather than adding a new restriction: transformers 5.x
   (`transformers>=5.9` has been required since 1.0.0) disables torch entirely
-  below 2.4, so torch 2.0-2.3 never actually worked with this package.
+  below 2.6, so torch 2.0-2.5 never actually worked with this package.
+- `fit_predict` no longer takes `val_y`; it was never used for prediction.
+  It is exported but undocumented, and no other signature changed.
 
 ## [1.0.0] - 2026-09-09
 
