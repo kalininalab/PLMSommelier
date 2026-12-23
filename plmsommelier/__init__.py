@@ -8,7 +8,7 @@ subsample of your data and ship a truncated encoder instead.
 
 from __future__ import annotations
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 from plmsommelier.data import Dataset, load_dataset
 from plmsommelier.model import PLM, embed_layers, load_model, save_truncated, truncate
