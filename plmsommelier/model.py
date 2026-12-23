@@ -26,8 +26,7 @@ from tqdm import tqdm
 
 __all__ = ["PLM", "load_model", "embed_layers", "truncate", "save_truncated"]
 
-# Where transformer blocks and the trailing norm live, per architecture.
-# Probed in order; the first hit wins.
+# Where transformer blocks and the trailing norm live, per architecture; first hit wins.
 _BLOCK_OWNERS = ("", "encoder", "transformer", "model")
 _BLOCK_ATTRS = ("layer", "block", "h", "layers")
 _FINAL_NORM_ATTRS = (
@@ -39,9 +38,7 @@ _FINAL_NORM_ATTRS = (
 )
 _DEPTH_KEYS = ("num_hidden_layers", "num_layers", "n_layer", "n_layers")
 
-# ProtTrans-style tokenizers (T5, BERT, ALBERT) are trained on whitespace-
-# separated single-residue tokens with rare residues folded into X; every
-# family that shares that pretraining convention shares this pair.
+# ProtTrans-style tokenizers (T5, BERT, ALBERT) were trained on space-joined residues, [UZOB] -> X.
 _SPACED_RESIDUES = dict(
     space_join=True,
     residue_map=str.maketrans("UZOB", "XXXX"),
@@ -58,10 +55,7 @@ _QUIRKS: dict[str, dict[str, Any]] = {
     "albert": dict(_SPACED_RESIDUES),  # ProtAlbert
 }
 
-# Architectures that live in a third-party package rather than in transformers
-# itself. These checkpoints carry no `auto_map`, so --trust-remote-code cannot
-# reach them; the package registers them with the Auto classes on import.
-# Keyed on config.model_type, like _QUIRKS. Values are (module, pip extra).
+# No `auto_map`, so a third-party package must register them: model_type -> (module, pip extra).
 _REGISTRY_PACKAGES: dict[str, tuple[str, str]] = {
     "proteinbert": ("multimolecule", "multimolecule"),
 }
@@ -210,7 +204,6 @@ def _install_get_head_mask() -> None:
             head_mask = head_mask.unsqueeze(0).unsqueeze(0).unsqueeze(-1).unsqueeze(-1)
             head_mask = head_mask.expand(num_hidden_layers, -1, -1, -1, -1)
         elif head_mask.dim() == 2:
-            # per-layer, per-head mask
             head_mask = head_mask.unsqueeze(1).unsqueeze(-1).unsqueeze(-1)
         head_mask = head_mask.to(dtype=self.dtype)
         if is_attention_chunked:
@@ -271,9 +264,7 @@ def _v4_style_init():
     """
     from transformers import PreTrainedModel
 
-    # The raw classmethod descriptor, not the bound method -- reassigning
-    # `.__func__` back to the class would strip the `classmethod` wrapper and
-    # break every subsequent access (including this function's own re-entry).
+    # The raw descriptor, not the bound method: reassigning `.__func__` would strip `classmethod`.
     orig_descriptor = vars(PreTrainedModel)["get_init_context"]
     orig = orig_descriptor.__func__
 
@@ -317,10 +308,7 @@ def load_hf_model(
     """
     from transformers import AutoModel, AutoModelForCausalLM, AutoModelForTextEncoding
 
-    # transformers >= 5 treats a bare `torch_dtype=None` as `dtype="auto"`, which
-    # adopts the checkpoint's own dtype instead of the fp32 that transformers 4.x
-    # defaulted to -- pin the historical default explicitly so a reload's precision
-    # doesn't depend on which transformers major happens to be installed.
+    # transformers 5 reads a bare `torch_dtype=None` as `dtype="auto"`; pin 4.x's fp32 default.
     kw = dict(
         trust_remote_code=trust_remote_code,
         cache_dir=cache_dir,
@@ -329,8 +317,7 @@ def load_hf_model(
 
     def _load():
         if encoder_only:
-            # Loads T5EncoderModel, so the (discarded) decoder is never
-            # materialised -- ProtT5-XL drops from ~3B to ~1.2B params.
+            # T5EncoderModel never materialises the discarded decoder (ProtT5-XL: ~3B -> ~1.2B).
             try:
                 return AutoModelForTextEncoding.from_pretrained(source, **kw)
             except (KeyError, ValueError):
@@ -338,16 +325,12 @@ def load_hf_model(
                 return getattr(model, "encoder", model)
 
         try:
-            # Suppresses the randomly-initialised pooler that AutoModel would
-            # otherwise attach to ESM -- random weights must never be shipped.
+            # Without this ESM gets a randomly-initialised pooler, and random weights must not ship.
             return AutoModel.from_pretrained(source, add_pooling_layer=False, **kw)
         except TypeError:
             return AutoModel.from_pretrained(source, **kw)
         except ValueError:
-            # Some checkpoints (e.g. ProGen2) register only AutoModelForCausalLM
-            # in their auto_map, so AutoModel rejects the config outright. Fall
-            # back to the causal-LM class and hand back its base transformer
-            # stack -- the LM head is not needed for embeddings.
+            # ProGen2 and co. register only AutoModelForCausalLM; its base stack is all we need.
             lm = AutoModelForCausalLM.from_pretrained(source, **kw)
             return getattr(lm, lm.base_model_prefix, lm)
 
@@ -372,8 +355,7 @@ class PLM:
         self.device = device
         self.quirks = quirks
 
-        # ALBERT re-applies one shared layer group `num_hidden_layers` times:
-        # there is no block list to count or slice, and no final norm.
+        # ALBERT re-applies one shared layer group: no block list to slice, and no final norm.
         self._shared_layers = getattr(config, "model_type", "") == "albert"
         if self._shared_layers:
             self._final_norm = None
@@ -409,10 +391,7 @@ class PLM:
         )
 
         if self._max_length is not None and not self._warned_truncation:
-            # A row that fills the whole budget with real (non-padding) tokens
-            # was cut -- a legitimate sequence landing on exactly that many
-            # tokens is possible but rare enough not to warrant a second,
-            # untruncated tokenizer pass just to rule it out.
+            # A real sequence landing on exactly the budget is too rare to warrant a second pass.
             if bool((enc["attention_mask"].sum(dim=1) >= self._max_length).any()):
                 warnings.warn(
                     f"{self.model_id}: input sequence exceeds this architecture's "
@@ -447,7 +426,6 @@ class PLM:
         self.n_states = len(out.hidden_states)
         self.hidden_size = int(out.hidden_states[0].shape[-1])
 
-        # Is hidden_states[-1] already the post-final-norm state?
         last = getattr(out, "last_hidden_state", None)
         self._final_state_is_normed = bool(
             last is not None
@@ -591,8 +569,7 @@ def _load_config(model_id: str, **common: Any):
     try:
         return AutoConfig.from_pretrained(model_id, **common)
     except ValueError:
-        # Unknown model_type. Reading the raw config dict needs no registered
-        # config class, so it works even though AutoConfig just failed.
+        # Unknown model_type: the raw config dict needs no registered config class.
         config_dict, _ = PretrainedConfig.get_config_dict(model_id, **common)
         model_type = config_dict.get("model_type")
         entry = _REGISTRY_PACKAGES.get(model_type)
@@ -628,16 +605,13 @@ def load_model(
     quirks = dict(_QUIRKS.get(getattr(config, "model_type", ""), {}))
     quirks.setdefault("encoder_only", bool(getattr(config, "is_encoder_decoder", False)))
     if "prostt5" in model_id.lower():
-        # <AA2fold> is an ordinary added token giving the translation
-        # direction; every other T5-family quirk still applies.
+        # <AA2fold> is an ordinary added token; every other T5-family quirk still applies.
         quirks["prefix_text"] = "<AA2fold> "
 
     try:
         tokenizer = AutoTokenizer.from_pretrained(model_id, **common)
     except Exception:
-        # Some sentencepiece Unigram models (e.g. ProtT5) cannot be
-        # fast-converted on every `tokenizers` version; the slow, pure-Python
-        # tokenizer loads the same checkpoint fine.
+        # ProtT5's sentencepiece Unigram model cannot be fast-converted on every `tokenizers`.
         tokenizer = AutoTokenizer.from_pretrained(model_id, use_fast=False, **common)
 
     if tokenizer.pad_token is None:
@@ -698,11 +672,7 @@ def embed_layers(
     lengths = [len(s) for s in sequences]
     longest = max(lengths, default=0)
     if longest > max_tokens_per_batch:
-        # `_batches` only bounds the *product* of batch size and max length in
-        # a batch -- a single sequence longer than the budget still gets its
-        # own batch of size 1, unbounded. Attention memory is O(length^2), so
-        # this is the one shape `load_dataset`'s `max_seq_len` cap can't catch
-        # for callers who build `sequences` themselves.
+        # `_batches` bounds only size x length, so one over-budget sequence gets an unbounded batch.
         warnings.warn(
             f"{plm.model_id}: a sequence of {longest} residues exceeds "
             f"max_tokens_per_batch={max_tokens_per_batch}; it will still be embedded "
@@ -740,10 +710,7 @@ def truncate(plm: PLM, layer: int) -> nn.Module:
         # Shared weights: the config's depth *is* the truncation.
         truncated = copy.deepcopy(plm.model)
     else:
-        # Deep-copying the full model first (then discarding blocks) needs a
-        # second full-size resident copy at its peak. Instead, temporarily
-        # shrink the *original* model's block list to just the retained
-        # blocks, deepcopy that, then restore the original list unconditionally.
+        # Copy a shrunk block list: a plain deepcopy would need two full-size copies at its peak.
         owner, attr, blocks = locate_blocks(plm.model)
         try:
             setattr(owner, attr, nn.ModuleList(list(blocks)[:layer]))
@@ -949,10 +916,7 @@ def save_truncated(plm: PLM, result, out_dir: str | Path) -> Path:
     if trust_remote_code:
         from transformers.dynamic_module_utils import custom_object_save
 
-        # transformers 5 gates its own model-side copy on the `is_remote_code()`
-        # *classmethod*, which reads `cls._auto_class` and so ignores the instance
-        # attribute set above: without this call no modeling file and no model
-        # `auto_map` entry are written at all, and the directory cannot reload.
+        # transformers 5 gates its own copy on `is_remote_code()`, a classmethod blind to the above.
         custom_object_save(model, out, config=model.config)
     model.save_pretrained(out)
     plm.tokenizer.save_pretrained(out)

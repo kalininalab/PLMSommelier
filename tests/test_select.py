@@ -75,9 +75,7 @@ class TestGainReporting:
         assert np.isnan(self._result(last_layer_score=0.0).gain_over_last)
 
     def test_negative_last_layer_score_does_not_flip_sign(self):
-        # A signed metric (Pearson/MCC) against a negative baseline has no
-        # meaningful "percent improvement" -- best=0.5 over last=-0.5 must
-        # not read as -200%.
+        # A signed metric against a negative baseline has no "percent improvement": 0.5 over -0.5.
         r = self._result(best_score=0.5, last_layer_score=-0.5)
         assert np.isnan(r.gain_over_last)
         assert "n/a" in r.summary()
@@ -336,8 +334,7 @@ class TestCurvePlotErrorBars:
     def test_falls_back_to_the_plain_bar_without_seeds(self):
         curve = {1: 0.3, 2: 0.5}
         no_seeds = _build_result(curve=curve, plateau=[2], best_layer=2, last_layer=2)
-        # a single seed can't produce a std (ddof=1 needs >= 2 draws), so
-        # sigma is all-NaN here too -- rendering must fall back identically.
+        # One seed can't produce a std (ddof=1 needs >= 2), so sigma is all-NaN here too.
         one_seed = _build_result(
             curve=curve,
             plateau=[2],

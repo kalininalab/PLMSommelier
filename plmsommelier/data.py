@@ -37,10 +37,7 @@ Task = Literal["regression", "classification", "multi-label"]
 
 _VAL_NAMES = ("valid", "val")
 
-# A single label column is expected to hold one scalar per row. This matches
-# a delimited run of >=2 numbers, optionally bracketed -- e.g. "0,1,1,0" or
-# "[0, 1]" -- which is a common way people mis-encode multi-label/per-residue
-# targets as a single column.
+# A delimited run of >=2 numbers ("0,1,1,0", "[0, 1]"): multi-label mis-encoded as one column.
 _DELIMITED_NUMERIC = re.compile(
     r"^\s*[\[\(]?\s*-?\d+(?:\.\d+)?(?:\s*[,;|\s]\s*-?\d+(?:\.\d+)?){1,}\s*[\]\)]?\s*$"
 )
@@ -99,11 +96,7 @@ class Dataset:
     train_y: np.ndarray
     val_seqs: list[str]
     val_y: np.ndarray
-    # rows available before `sample` subsampling (after cleaning and the
-    # max_seq_len cut), split by train/val. None means "unknown" -- every
-    # hand-built Dataset in the test suite leaves this unset. Lets a
-    # low-confidence report tell "raise --sample" apart from "you're already
-    # using every row in the file".
+    # Rows before `sample`; None when unknown. Separates "raise --sample" from "already every row".
     n_train_available: int | None = None
     n_val_available: int | None = None
 
@@ -134,11 +127,7 @@ def infer_task(y: np.ndarray, label_cols: list[str]) -> Task:
     if n_uniq == 2:
         return "classification"
     if pd.api.types.is_float_dtype(values):
-        # pandas upcasts an otherwise-integer column to float64 the moment any
-        # row is NaN, even a row dropped before this ever runs. Don't let that
-        # upcast alone flip a genuinely ambiguous integer column to
-        # "regression" -- only trust float dtype when nothing was missing, or
-        # the values aren't actually whole numbers.
+        # Any NaN upcasts an integer column to float64, so float dtype alone can't mean regression.
         whole_numbered = bool((values == values.round()).all())
         if not (had_missing and whole_numbered):
             return "regression"
@@ -217,17 +206,14 @@ def _subsample(
         return df
     rng = np.random.default_rng(seed)
     if task == "classification" and len(label_cols) == 1:
-        # Stratify so rare classes survive the cut; without this a heavily
-        # imbalanced task loses whole classes and the probe silently degrades.
+        # Stratify so rare classes survive the cut; otherwise the probe silently degrades.
         groups = df.groupby(label_cols[0], observed=True)
         share = n / len(df)
         take = {}
         for key, grp in groups:
             take[key] = max(1, min(len(grp), round(len(grp) * share)))
 
-        # Rounding up-then-clamping can still overshoot `n`; trim it back one
-        # row at a time from whichever class currently has the most rows, so
-        # the cut never empties a class that survived the initial pass.
+        # Round-up-then-clamp can overshoot `n`; trim from the largest class so none is emptied.
         overshoot = sum(take.values()) - n
         heap = [(-count, key) for key, count in take.items() if count > 1]
         heapq.heapify(heap)
@@ -302,11 +288,7 @@ def load_dataset(
     if len(label_cols) == 1:
         _reject_structured_labels(df[label_cols[0]], label_cols[0], df["sequence"])
 
-    # Task inference sees the label column *with* its missing rows still in
-    # it -- dropping them first would erase the very NaN-driven dtype upcast
-    # (an integer column becomes float64 the moment any row is blank) that
-    # inference needs to see through. The dropped rows never reach `build()`
-    # below, since that works off `df` after this dropna.
+    # Inference must still see the NaN-driven float64 upcast, so rows are dropped only after it.
     inference_y = (
         df[label_cols[0]].to_numpy() if len(label_cols) == 1 else df[label_cols].to_numpy()
     )
@@ -322,7 +304,6 @@ def load_dataset(
         val_cap = max(1, round(resolved_sample * val_fraction))
         train_cap = max(1, resolved_sample - val_cap)
 
-    # --- splits --------------------------------------------------------
     if "split" in df.columns:
         present = set(df["split"].astype(str).unique())
         val_name = next((v for v in _VAL_NAMES if v in present), None)
@@ -343,8 +324,7 @@ def load_dataset(
 
     code_of = {}
     if resolved_task == "classification":
-        # Coded over the full (pre-split) column so train and val share one
-        # code space even if a rare class only survives in one of them.
+        # Coded over the pre-split column so train and val share one code space.
         code_of = _encode_labels(df[label_cols[0]])
 
     def build(frame: pd.DataFrame) -> tuple[list[str], np.ndarray]:

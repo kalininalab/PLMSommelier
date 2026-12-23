@@ -249,10 +249,7 @@ class TestSelectDevice:
     def _patch(self, monkeypatch, *, cuda: bool, mps: bool):
         monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
         if cuda:
-            # An empty arch list makes _cuda_is_usable trust is_available(),
-            # so these tests can stay about the cuda/mps/cpu ladder itself.
-            # get_device_capability still has to resolve, though -- it's
-            # called before the (empty) arch list is even checked.
+            # An empty arch list makes _cuda_is_usable trust is_available(), capability asked first.
             monkeypatch.setattr(torch.cuda, "get_device_capability", lambda i=0: (8, 0))
             monkeypatch.setattr(torch.cuda, "get_arch_list", lambda: [])
         monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
@@ -742,10 +739,7 @@ class TestPrepareRemoteCodeForSave:
 
         _prepare_remote_code_for_save(model, "AutoModel")
 
-        # Every stale hub-prefixed entry is gone -- including one for a class
-        # (the causal-LM head) truncation removed entirely -- so
-        # save_pretrained's own custom_object_save starts from a clean slate
-        # and fills in only entries that resolve to files it actually copies.
+        # Every stale hub-prefixed entry is gone, the dropped causal-LM head's included.
         assert model.config.auto_map == {}
         assert model._auto_class == "AutoModel"
         assert model.config._auto_class == "AutoConfig"
@@ -816,10 +810,7 @@ class TestTruncationRoundTrip:
 
         out = save_truncated(plm, _result(layer), tmp_path / f"l{layer}")
 
-        # Reload in the same dtype the fixture ran in. On CUDA that's fp16
-        # (see _resolve_dtype); an unpinned reload upcasts to fp32 under
-        # transformers 4.x, and the fp16 rounding noise (~4e-3) swamps the
-        # tolerance below even though nothing is actually wrong.
+        # Reload in the fixture's dtype: unpinned, fp16 noise (~4e-3) would swamp the tolerance.
         reloaded = (
             AutoModel.from_pretrained(out, add_pooling_layer=False, torch_dtype=plm.model.dtype)
             .to(plm.device)
@@ -914,12 +905,12 @@ class TestProGen2CausalMaskLimit:
 
 @pytest.mark.weights
 class TestRemoteCodeTruncationRoundTrip:
-    """Regression coverage for the exact benchmark failure in BUGS.md: every
-    ProGen2 (model, dataset) pair after the first failed to reload, because
-    the first local reload permanently registers the config class for
-    self-referential auto-loading, and a second, differently-named save
-    directory still inherits the base checkpoint's stale hub-prefixed
-    `AutoModelForCausalLM` entry."""
+    """Regression coverage for two separate reload failures. Under transformers 4.x every ProGen2
+    (model, dataset) pair *after the first* failed: the first local reload permanently registers the
+    config class for self-referential auto-loading, and a second, differently-named save directory
+    still inherited the base checkpoint's stale hub-prefixed `AutoModelForCausalLM` entry. Under
+    transformers 5 *every* save failed, until `save_truncated` started copying the modeling file
+    itself -- see `_prepare_remote_code_for_save`."""
 
     def test_two_separate_saves_of_the_same_model_both_reload(self, progen2_plm, tmp_path):
         from plmsommelier.model import load_hf_model
@@ -944,10 +935,7 @@ class TestRemoteCodeTruncationRoundTrip:
             )
             with torch.no_grad():
                 got = reloaded(**batch_inputs).last_hidden_state
-            # A looser tolerance than the ESM round-trip test: ProGen2's rotary
-            # attention accumulates more fp16 rounding noise across a forward
-            # pass than ESM's absolute embeddings do, even reloaded in the
-            # same dtype the fixture ran in (values here run up to ~50).
+            # Looser than the ESM round-trip: rotary attention accumulates more fp16 noise.
             diff = float((got.float() - reference[2].float()).abs().max())
             assert diff <= 5e-2, f"reloaded model drifted: {diff:.3e}"
 
@@ -957,12 +945,7 @@ try:
 
     _MULTIMOLECULE_IMPORT_ERROR: Exception | None = None
 except Exception as exc:  # pragma: no cover - environment-dependent
-    # A bare ImportError means the optional extra isn't installed; anything
-    # else (e.g. a transformers version whose own architectures collide with
-    # ones multimolecule registers under the same name) is a real, separate
-    # incompatibility -- either way, skip rather than fail collection, since
-    # `pytest.importorskip` only catches ImportError and this can raise
-    # ValueError instead.
+    # Skip, never fail collection: a name collision raises ValueError, which importorskip misses.
     _MULTIMOLECULE_IMPORT_ERROR = exc
 
 
