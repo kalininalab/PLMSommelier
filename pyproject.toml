@@ -11,8 +11,7 @@ requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
-    { name = "Roman Joeres" },
-    { name = "Ilya Senatorov", email = "il.senatorov@gmail.com" },
+    { name = "Ilya Senatorov", email = "il.senatorov@protonmail.com" },
 ]
 keywords = ["protein language model", "layer selection", "probing", "esm", "bioinformatics"]
 classifiers = [
